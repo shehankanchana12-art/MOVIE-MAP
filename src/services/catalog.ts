@@ -87,12 +87,12 @@ function buildSweeps(): Sweep[] {
     sweeps.push({
       mediaType,
       params: { sort_by: 'vote_count.desc', 'vote_count.gte': 200 },
-      pages: 30,
+      pages: 40,
     });
     sweeps.push({
       mediaType,
       params: { sort_by: 'popularity.desc', 'vote_count.gte': 20 },
-      pages: 25,
+      pages: 30,
     });
     for (const genre of GENRES) {
       const genreId = mediaType === 'movie' ? genre.movieIds[0] : genre.tvIds[0];
@@ -108,7 +108,7 @@ function buildSweeps(): Sweep[] {
       sweeps.push({
         mediaType,
         params: { [yearKey]: year, sort_by: 'vote_count.desc', 'vote_count.gte': 30 },
-        pages: 4,
+        pages: 8,
       });
     }
   }

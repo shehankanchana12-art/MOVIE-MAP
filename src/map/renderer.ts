@@ -342,10 +342,12 @@ export function drawMap(ctx: CanvasRenderingContext2D, state: RenderState): void
   }
 
   // Poster wall — when zoomed in, matched titles become their own artwork.
+  // One tile per screen cell keeps the mosaic readable at any density.
   if (scale >= 0.5) {
-    const tileW = 30;
-    const tileH = 45;
+    const tileW = 34;
+    const tileH = 51;
     let budget = 320;
+    const occupied = new Set<string>();
     for (let i = 0; i < nodes.length && budget > 0; i += 1) {
       if (matches[i] !== 1) continue;
       const node = nodes[i];
@@ -353,8 +355,11 @@ export function drawMap(ctx: CanvasRenderingContext2D, state: RenderState): void
       const sx = toScreenX(node.x);
       const sy = toScreenY(node.y);
       if (sx < -20 || sy < -20 || sx > width + 20 || sy > height + 20) continue;
+      const cell = `${Math.floor(sx / tileW)}:${Math.floor(sy / tileH)}`;
+      if (occupied.has(cell)) continue;
       const sprite = posterSprite(node.posterPath, 'tile');
       if (!sprite) continue;
+      occupied.add(cell);
       ctx.drawImage(sprite, sx - tileW / 2, sy - tileH / 2, tileW, tileH);
       budget -= 1;
     }
