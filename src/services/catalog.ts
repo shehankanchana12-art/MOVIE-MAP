@@ -129,14 +129,14 @@ function nodeFromSweep(title: RemoteTitle): TitleNode {
  * the sweep already indexed are tagged in place; missing ones are added.
  */
 async function tagUniverseMembers(apiKey: string, nodes: Map<string, TitleNode>): Promise<void> {
-  const tag = (title: RemoteTitle, universeId: string) => {
+  const tag = (title: RemoteTitle, universeId: string, minVotes = 5) => {
     const key = `tmdb-${title.mediaType}-${title.tmdbId}`;
     const existing = nodes.get(key);
     if (existing) {
       existing.universeId = universeId;
       return;
     }
-    if (title.votes < 5) return;
+    if (title.votes < minVotes) return;
     const node = nodeFromSweep(title);
     node.universeId = universeId;
     nodes.set(key, node);
@@ -152,9 +152,24 @@ async function tagUniverseMembers(apiKey: string, nodes: Map<string, TitleNode>)
         const parts = await collectionItems(apiKey, collectionId).catch(() => []);
         parts.forEach((part) => tag(part, universe.id));
       }
+      // Movements are defined by original language, e.g. Sinhala cinema.
+      if (universe.language) {
+        for (const mediaType of ['movie', 'tv'] as const) {
+          for (let page = 1; page <= 5; page += 1) {
+            const { results } = await discoverSweepPage(
+              apiKey,
+              mediaType,
+              { with_original_language: universe.language, sort_by: 'vote_count.desc' },
+              page,
+            ).catch(() => ({ results: [], totalPages: 0 }));
+            if (results.length === 0) break;
+            results.forEach((title) => tag(title, universe.id, 0));
+          }
+        }
+      }
       if (!universe.companyId) return;
       for (const mediaType of ['movie', 'tv'] as const) {
-        for (let page = 1; page <= 4; page += 1) {
+        for (let page = 1; page <= 6; page += 1) {
           const titles = await discoverByCompany(apiKey, mediaType, universe.companyId, page).catch(() => []);
           if (titles.length === 0) break;
           titles.forEach((title) => tag(title, universe.id));

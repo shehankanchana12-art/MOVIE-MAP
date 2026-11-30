@@ -344,18 +344,14 @@ export function discoverByCompany(
   page = 1,
 ): Promise<RemoteTitle[]> {
   return cached(`company:${mediaType}:${companyId}:${page}`, TTL.long, async () => {
-    if (mediaType === 'movie') {
-      // Dedicated company filmography endpoint.
-      const data = await request<TmdbListResponse>(apiKey, `/company/${companyId}/movies`, { page });
-      return data.results.map((item) => mapSummary(item, 'movie'));
-    }
-    const data = await request<TmdbListResponse>(apiKey, '/discover/tv', {
+    // discover honours paging; /company/{id}/movies always returns page 1.
+    const data = await request<TmdbListResponse>(apiKey, `/discover/${mediaType}`, {
       with_companies: companyId,
       sort_by: 'popularity.desc',
       page,
       include_adult: 'false',
     });
-    return data.results.map((item) => mapSummary(item, 'tv'));
+    return data.results.map((item) => mapSummary(item, mediaType));
   });
 }
 
