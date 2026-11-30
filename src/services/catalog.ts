@@ -88,12 +88,12 @@ function buildSweeps(): Sweep[] {
     sweeps.push({
       mediaType,
       params: { sort_by: 'vote_count.desc', 'vote_count.gte': 200 },
-      pages: 40,
+      pages: 60,
     });
     sweeps.push({
       mediaType,
       params: { sort_by: 'popularity.desc', 'vote_count.gte': 20 },
-      pages: 30,
+      pages: 50,
     });
     for (const genre of GENRES) {
       const genreId = mediaType === 'movie' ? genre.movieIds[0] : genre.tvIds[0];
@@ -101,15 +101,17 @@ function buildSweeps(): Sweep[] {
       sweeps.push({
         mediaType,
         params: { with_genres: genreId, sort_by: 'vote_count.desc', 'vote_count.gte': 50 },
-        pages: 5,
+        pages: 8,
       });
     }
     const yearKey = mediaType === 'movie' ? 'primary_release_year' : 'first_air_date_year';
+    // Movies are far denser than series, so they get the deeper yearly sweep.
+    const yearPages = mediaType === 'movie' ? 20 : 14;
     for (let year = 1940; year <= currentYear; year += 1) {
       sweeps.push({
         mediaType,
-        params: { [yearKey]: year, sort_by: 'vote_count.desc', 'vote_count.gte': 30 },
-        pages: 8,
+        params: { [yearKey]: year, sort_by: 'vote_count.desc', 'vote_count.gte': 20 },
+        pages: yearPages,
       });
     }
   }
@@ -239,7 +241,7 @@ export async function buildRemoteDataset(apiKey: string, options: BuildOptions =
     }
   };
 
-  await Promise.all(Array.from({ length: 6 }, () => worker()));
+  await Promise.all(Array.from({ length: 8 }, () => worker()));
 
   if (nodes.size === 0) {
     // Everything failed; try a single lightweight fallback before giving up.

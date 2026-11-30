@@ -11,7 +11,7 @@ import type { TitleNode } from '../types';
 const DB_NAME = 'cineverse';
 const DB_VERSION = 1;
 const STORE = 'catalog';
-const KEY = 'snapshot-v4';
+const KEY = 'snapshot-v5';
 
 export interface CatalogSnapshot {
   savedAt: number;

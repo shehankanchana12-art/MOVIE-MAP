@@ -110,7 +110,7 @@ interface TmdbDetailResponse extends TmdbListResult {
 
 let gate: Promise<void> = Promise.resolve();
 let lastCallAt = 0;
-const MIN_GAP_MS = 32;
+const MIN_GAP_MS = 20;
 
 function schedule<T>(task: () => Promise<T>): Promise<T> {
   const run = gate.then(async () => {
