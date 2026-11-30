@@ -1,5 +1,5 @@
 import { GENRES, genresFromTmdbIds, pickCluster } from '../data/genres';
-import { assignPositions } from '../data/layout';
+import { assignPositions, placeNode } from '../data/layout';
 import { UNIVERSES } from '../data/universes';
 import type { MapData, RemoteSearchResult, Settings, TitleNode, UniverseDef } from '../types';
 import {
@@ -238,7 +238,11 @@ export async function buildRemoteDataset(apiKey: string, options: BuildOptions =
   let lastCheckpointCount = nodes.size;
   let partial: TitleNode[] = [...nodes.values()];
 
-  /** Repaints the map with the titles indexed so far. */
+  /**
+   * Repaints the map with the titles indexed so far. Nodes are placed as they
+   * arrive, so a flush only copies the list: no reshuffling mid-crawl and no
+   * repeated full layout passes. The organic spiral is laid out once at the end.
+   */
   const flush = (force: boolean) => {
     const now = Date.now();
     if (force) {
@@ -249,7 +253,6 @@ export async function buildRemoteDataset(apiKey: string, options: BuildOptions =
     }
     lastFlushAt = now;
     partial = [...nodes.values()];
-    assignPositions(partial);
     const fraction = Math.min(1, finished / total);
     options.onPartial?.(partial, fraction, partial.length);
   };
@@ -265,7 +268,6 @@ export async function buildRemoteDataset(apiKey: string, options: BuildOptions =
     // done is always backed by its titles (re-crawling one is merely slow).
     const done = [...doneSweepIds];
     partial = [...nodes.values()];
-    assignPositions(partial);
     const label = `${nodes.size.toLocaleString()} titles · live TMDB`;
     void saveSnapshot({
       savedAt: now,
@@ -295,7 +297,10 @@ export async function buildRemoteDataset(apiKey: string, options: BuildOptions =
         for (const result of results) {
           if (result.votes < 10) continue;
           const node = nodeFromSweep(result);
-          if (!nodes.has(node.id)) nodes.set(node.id, node);
+          if (!nodes.has(node.id)) {
+            placeNode(node);
+            nodes.set(node.id, node);
+          }
         }
       } catch (error) {
         if (error instanceof Error && /401/.test(error.message)) throw error;
