@@ -1,4 +1,4 @@
-import { cached, TTL } from './cache';
+import { cached, cachedVolatile, TTL } from './cache';
 import type { MediaType } from '../types';
 
 export const TMDB_BASE = 'https://api.themoviedb.org/3';
@@ -110,7 +110,7 @@ interface TmdbDetailResponse extends TmdbListResult {
 
 let gate: Promise<void> = Promise.resolve();
 let lastCallAt = 0;
-const MIN_GAP_MS = 55;
+const MIN_GAP_MS = 32;
 
 function schedule<T>(task: () => Promise<T>): Promise<T> {
   const run = gate.then(async () => {
@@ -309,6 +309,31 @@ export function discoverByGenre(
     };
     const data = await request<TmdbListResponse>(apiKey, path, params);
     return data.results.map((item) => mapSummary(item, mediaType));
+  });
+}
+
+/**
+ * One page of a bulk discover sweep, kept in memory only (see cachedVolatile).
+ * Returns `totalPages` so a sweep can stop early on sparse filters.
+ */
+export function discoverSweepPage(
+  apiKey: string,
+  mediaType: MediaType,
+  params: Record<string, string | number>,
+  page: number,
+): Promise<{ results: RemoteTitle[]; totalPages: number }> {
+  const key = `sweep:${mediaType}:${JSON.stringify(params)}:${page}`;
+  return cachedVolatile(key, async () => {
+    const path = mediaType === 'movie' ? '/discover/movie' : '/discover/tv';
+    const data = await request<TmdbListResponse>(apiKey, path, {
+      ...params,
+      page,
+      include_adult: 'false',
+    });
+    return {
+      results: data.results.map((item) => mapSummary(item, mediaType)),
+      totalPages: data.total_pages ?? 0,
+    };
   });
 }
 

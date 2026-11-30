@@ -167,6 +167,7 @@ export default function SearchBox({
         meta: `${node.year || '—'} · ${node.genreNames[0] ?? 'Title'} · ${languageShort(node.language)}`,
         color: GENRE_BY_KEY[node.cluster]?.color,
         node,
+        poster: node.posterPath ? posterUrl(node.posterPath, 'w92') : undefined,
       }),
     );
     keywords.forEach((keyword) => {
@@ -249,7 +250,7 @@ export default function SearchBox({
   };
 
   const showPanel = open;
-  const suggestions = ['Parasite', 'time travel', 'Studio Ghibli', 'Sinhala', 'Marvel'];
+  const suggestions = ['Dune', 'time travel', 'Studio Ghibli', 'Sinhala', 'Marvel'];
 
   const groupStart = (kind: HitKind) => hits.findIndex((hit) => hit.kind === kind);
   const renderGroup = (kind: HitKind, title: string, icon: string) => {

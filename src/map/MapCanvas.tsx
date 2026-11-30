@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { GENRE_BY_KEY } from '../data/genres';
 import { computeWorldBounds } from '../data/layout';
+import { posterUrl } from '../services/tmdb';
 import { languageLabel } from '../data/locales';
 import type { SimilarityLink, TitleNode } from '../types';
 import {
@@ -471,22 +472,34 @@ const MapCanvas = forwardRef<MapHandle, MapCanvasProps>(function MapCanvas(props
             top: Math.min(Math.max(hover.y + 16, 12), Math.max(12, (viewportRef.current.height || 240) - 150)),
           }}
         >
-          <div className="map-tooltip__title">{hover.node.title}</div>
-          <div className="map-tooltip__meta">
-            <span>{hover.node.year || '—'}</span>
-            <span className="map-tooltip__dot" />
-            <span>{hover.node.mediaType === 'tv' ? 'TV Series' : 'Film'}</span>
-            <span className="map-tooltip__dot" />
-            <span>{languageLabel(hover.node.language)}</span>
-          </div>
-          <div className="map-tooltip__footer">
-            <span
-              className="map-tooltip__genre"
-              style={{ color: GENRE_BY_KEY[hover.node.cluster]?.color ?? '#fff' }}
-            >
-              {GENRE_BY_KEY[hover.node.cluster]?.name ?? hover.node.cluster}
-            </span>
-            <span className="map-tooltip__rating">★ {hover.node.rating.toFixed(1)}</span>
+          <div className="map-tooltip__top">
+            {hover.node.posterPath && (
+              <img
+                className="map-tooltip__poster"
+                src={posterUrl(hover.node.posterPath, 'w185')}
+                alt=""
+                loading="lazy"
+              />
+            )}
+            <div className="map-tooltip__text">
+              <div className="map-tooltip__title">{hover.node.title}</div>
+              <div className="map-tooltip__meta">
+                <span>{hover.node.year || '—'}</span>
+                <span className="map-tooltip__dot" />
+                <span>{hover.node.mediaType === 'tv' ? 'TV Series' : 'Film'}</span>
+                <span className="map-tooltip__dot" />
+                <span>{languageLabel(hover.node.language)}</span>
+              </div>
+              <div className="map-tooltip__footer">
+                <span
+                  className="map-tooltip__genre"
+                  style={{ color: GENRE_BY_KEY[hover.node.cluster]?.color ?? '#fff' }}
+                >
+                  {GENRE_BY_KEY[hover.node.cluster]?.name ?? hover.node.cluster}
+                </span>
+                <span className="map-tooltip__rating">★ {hover.node.rating.toFixed(1)}</span>
+              </div>
+            </div>
           </div>
           <div className="map-tooltip__hint">Click to explore connections</div>
         </div>

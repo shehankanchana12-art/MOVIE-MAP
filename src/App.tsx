@@ -8,6 +8,7 @@ import { buildDemoDataset } from './data/demoCatalog';
 import { placeNode } from './data/layout';
 import { UNIVERSES } from './data/universes';
 import { useSettings } from './hooks/useSettings';
+import { clearSnapshot } from './services/datasetStore';
 import MapCanvas, { type MapHandle } from './map/MapCanvas';
 import { computeSimilarLinks } from './map/similarity';
 import type { UniverseGroup } from './map/renderer';
@@ -65,6 +66,8 @@ export default function App() {
   const [showScores, setShowScores] = useState(true);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [indexing, setIndexing] = useState({ active: false, progress: 0, count: 0 });
+  /** Bumped when the saved catalogue should be discarded and recrawled. */
+  const [catalogVersion, setCatalogVersion] = useState(0);
   const [universeLoading, setUniverseLoading] = useState(false);
   const mapRef = useRef<MapHandle | null>(null);
   const nodesRef = useRef<TitleNode[]>(catalog.nodes);
@@ -249,6 +252,7 @@ export default function App() {
     let cancelled = false;
     setIndexing({ active: true, progress: 0, count: 0 });
     buildRemoteDataset(key, {
+      force: catalogVersion > 0,
       onProgress: (fraction: number, count: number) => {
         if (!cancelled) setIndexing({ active: true, progress: fraction, count });
       },
@@ -273,7 +277,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [settings.tmdbKey, pushToast]);
+  }, [settings.tmdbKey, catalogVersion, pushToast]);
 
   /* ---------------- details ---------------- */
 
@@ -738,7 +742,11 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         onSave={save}
         onClearKeys={clearKeys}
-        onClearData={() => pushToast('Cached TMDB / OMDb responses cleared')}
+        onClearData={() => {
+          void clearSnapshot();
+          setCatalogVersion((version) => version + 1);
+          pushToast('Cached catalogue cleared — rebuilding from TMDB');
+        }}
       />
 
       {toast && (

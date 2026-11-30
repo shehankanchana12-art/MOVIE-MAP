@@ -4,7 +4,7 @@ import type { MapData, RemoteSearchResult, Settings, TitleNode, UniverseDef } fr
 import {
   collectionItems,
   discoverByCompany,
-  discoverByGenre,
+  discoverSweepPage,
   popularTitles,
   posterUrl,
   searchMulti,
@@ -13,6 +13,7 @@ import {
   type RemoteTitle,
 } from './tmdb';
 import { enrichWithOmdb } from './omdb';
+import { loadSnapshot, saveSnapshot } from './datasetStore';
 
 export function tmdbWebUrl(node: TitleNode): string | undefined {
   if (!node.tmdbId) return undefined;
@@ -56,23 +57,87 @@ export function nodeFromRemote(title: RemoteTitle, universeId?: string): TitleNo
 
 interface BuildOptions {
   onProgress?: (fraction: number, count: number) => void;
+  /** Ignore any saved snapshot and crawl TMDB again. */
+  force?: boolean;
+}
+
+const SNAPSHOT_TTL = 1000 * 60 * 60 * 24;
+
+interface Sweep {
+  mediaType: 'movie' | 'tv';
+  params: Record<string, string | number>;
+  pages: number;
 }
 
 /**
- * Builds a live map from TMDB discover endpoints: two pages of movies and TV
- * per genre, rate-limited and independently cached. Failed calls are tolerated.
+ * The catalogue sweep: three passes per media type.
+ *  1. most-voted titles of all time (the widely known canon),
+ *  2. current popularity (fresh releases and trending series),
+ *  3. every year since 1940 plus every genre, so each continent is populated
+ *     and older / niche titles still make it onto the map.
+ *
+ * TMDB caps every discover query at 500 pages of 20 results, so this is a
+ * broad crawl of everything notable rather than the full ~1M-title database.
+ * Any title outside the crawl stays reachable through live TMDB search.
+ */
+function buildSweeps(): Sweep[] {
+  const currentYear = new Date().getFullYear();
+  const sweeps: Sweep[] = [];
+  for (const mediaType of ['movie', 'tv'] as const) {
+    sweeps.push({
+      mediaType,
+      params: { sort_by: 'vote_count.desc', 'vote_count.gte': 200 },
+      pages: 30,
+    });
+    sweeps.push({
+      mediaType,
+      params: { sort_by: 'popularity.desc', 'vote_count.gte': 20 },
+      pages: 25,
+    });
+    for (const genre of GENRES) {
+      const genreId = mediaType === 'movie' ? genre.movieIds[0] : genre.tvIds[0];
+      if (!genreId) continue;
+      sweeps.push({
+        mediaType,
+        params: { with_genres: genreId, sort_by: 'vote_count.desc', 'vote_count.gte': 50 },
+        pages: 5,
+      });
+    }
+    const yearKey = mediaType === 'movie' ? 'primary_release_year' : 'first_air_date_year';
+    for (let year = 1940; year <= currentYear; year += 1) {
+      sweeps.push({
+        mediaType,
+        params: { [yearKey]: year, sort_by: 'vote_count.desc', 'vote_count.gte': 30 },
+        pages: 4,
+      });
+    }
+  }
+  return sweeps;
+}
+
+/** Trims the bulk payload; the inspector fetches the full synopsis on demand. */
+function nodeFromSweep(title: RemoteTitle): TitleNode {
+  const node = nodeFromRemote(title);
+  if (node.overview.length > 480) node.overview = `${node.overview.slice(0, 477).trimEnd()}…`;
+  return node;
+}
+
+/**
+ * Builds the live map: a cached IndexedDB snapshot when one is fresh, otherwise
+ * a full TMDB sweep with progress reporting. Failed pages are tolerated.
  */
 export async function buildRemoteDataset(apiKey: string, options: BuildOptions = {}): Promise<MapData> {
-  const tasks: Array<{ mediaType: 'movie' | 'tv'; genreId: number; page: number }> = [];
-  for (const genre of GENRES) {
-    if (genre.movieIds[0]) {
-      tasks.push({ mediaType: 'movie', genreId: genre.movieIds[0], page: 1 });
-      tasks.push({ mediaType: 'movie', genreId: genre.movieIds[0], page: 2 });
+  if (!options.force) {
+    const snapshot = await loadSnapshot();
+    if (snapshot && Date.now() - snapshot.savedAt < SNAPSHOT_TTL) {
+      options.onProgress?.(1, snapshot.nodes.length);
+      return { nodes: snapshot.nodes, source: 'tmdb', label: snapshot.label };
     }
-    if (genre.tvIds[0]) {
-      tasks.push({ mediaType: 'tv', genreId: genre.tvIds[0], page: 1 });
-      tasks.push({ mediaType: 'tv', genreId: genre.tvIds[0], page: 2 });
-    }
+  }
+
+  const tasks: Array<{ sweep: Sweep; page: number }> = [];
+  for (const sweep of buildSweeps()) {
+    for (let page = 1; page <= sweep.pages; page += 1) tasks.push({ sweep, page });
   }
 
   const nodes = new Map<string, TitleNode>();
@@ -85,23 +150,39 @@ export async function buildRemoteDataset(apiKey: string, options: BuildOptions =
     for (;;) {
       const task = queue.shift();
       if (!task) return;
+      let progress: number | null = null;
       try {
-        const results = await discoverByGenre(apiKey, task.mediaType, task.genreId, task.page);
+        const { results, totalPages } = await discoverSweepPage(
+          apiKey,
+          task.sweep.mediaType,
+          task.sweep.params,
+          task.page,
+        );
+        progress = totalPages;
         for (const result of results) {
-          if (result.votes < 20) continue;
-          const node = nodeFromRemote(result);
+          if (result.votes < 10) continue;
+          const node = nodeFromSweep(result);
           if (!nodes.has(node.id)) nodes.set(node.id, node);
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof Error && /401/.test(error.message)) throw error;
         failures += 1;
       } finally {
         finished += 1;
-        options.onProgress?.(finished / total, nodes.size);
+        // Stop paging a sweep once TMDB reports fewer pages than requested.
+        const availablePages = progress;
+        if (availablePages !== null && availablePages < task.sweep.pages) {
+          for (let i = queue.length - 1; i >= 0; i -= 1) {
+            const entry = queue[i];
+            if (entry.sweep === task.sweep && entry.page > availablePages) queue.splice(i, 1);
+          }
+        }
+        options.onProgress?.(Math.min(1, finished / total), nodes.size);
       }
     }
   };
 
-  await Promise.all(Array.from({ length: 4 }, () => worker()));
+  await Promise.all(Array.from({ length: 6 }, () => worker()));
 
   if (nodes.size === 0) {
     // Everything failed; try a single lightweight fallback before giving up.
@@ -127,12 +208,10 @@ export async function buildRemoteDataset(apiKey: string, options: BuildOptions =
 
   const list = [...nodes.values()];
   assignPositions(list);
+  const label = `${list.length.toLocaleString()} titles · live TMDB`;
+  void saveSnapshot({ savedAt: Date.now(), label, nodes: list });
 
-  return {
-    nodes: list,
-    source: 'tmdb',
-    label: `${list.length.toLocaleString()} titles · live TMDB`,
-  };
+  return { nodes: list, source: 'tmdb', label };
 }
 
 export interface DetailResult {

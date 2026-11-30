@@ -115,11 +115,13 @@ export default function SettingsModal({
               </button>
             </span>
             <span className="field__help">
-              Create a free key in your{' '}
+              This deployment ships with a shared TMDB key so the live catalogue loads immediately. Paste your
+              own key &mdash; from{' '}
               <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noreferrer noopener">
                 TMDB account settings
-              </a>
-              . Used for search, discover, details, similar titles, companies and collections.
+              </a>{' '}
+              &mdash; to use it instead. Used for search, discover, details, similar titles, companies and
+              collections.
             </span>
           </label>
 

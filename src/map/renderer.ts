@@ -1,8 +1,9 @@
 import { CLUSTERS, GENRE_BY_KEY } from '../data/genres';
 import { blobRadius } from '../data/layout';
 import { mulberry32 } from '../utils/prng';
-import type { Camera, SimilarityLink, TitleNode, UniverseDef } from '../types';
+import type { Camera, GenreKey, SimilarityLink, TitleNode, UniverseDef } from '../types';
 import { nodeRadius } from './camera';
+import { posterSprite } from './posters';
 
 export interface UniverseGroup {
   universe: UniverseDef;
@@ -61,6 +62,34 @@ const STAR_FIELD = (() => {
     phase: rng() * TAU,
   }));
 })();
+
+interface ClusterIndex {
+  nodes: TitleNode[];
+  byCluster: Map<GenreKey, number[]>;
+  counts: Map<GenreKey, number>;
+}
+
+/**
+ * Nodes are bucketed by continent once per dataset so the two node passes stay
+ * O(n) instead of O(clusters × n) — important now that the live catalogue holds
+ * thousands of titles.
+ */
+let clusterIndexCache: ClusterIndex | null = null;
+
+function getClusterIndex(nodes: TitleNode[]): ClusterIndex {
+  if (clusterIndexCache && clusterIndexCache.nodes === nodes) return clusterIndexCache;
+  const byCluster = new Map<GenreKey, number[]>();
+  const counts = new Map<GenreKey, number>();
+  for (let i = 0; i < nodes.length; i += 1) {
+    const key = nodes[i].cluster;
+    const bucket = byCluster.get(key);
+    if (bucket) bucket.push(i);
+    else byCluster.set(key, [i]);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  clusterIndexCache = { nodes, byCluster, counts };
+  return clusterIndexCache;
+}
 
 export function drawMap(ctx: CanvasRenderingContext2D, state: RenderState): void {
   const { width, height, camera, nodes, matches, focus, links, hovered } = state;
@@ -255,15 +284,18 @@ export function drawMap(ctx: CanvasRenderingContext2D, state: RenderState): void
   const radius = nodeRadius(scale);
   const hoverId = hovered?.id;
   const linkIds = new Set(links.map((link) => link.node.id));
+  const clusterIndex = getClusterIndex(nodes);
 
   const drawNodeGroup = (ghosted: boolean) => {
     for (const cluster of CLUSTERS) {
+      const bucket = clusterIndex.byCluster.get(cluster.key);
+      if (!bucket) continue;
       // Build a single path per continent for cheap fills.
       let hasNodes = false;
       ctx.beginPath();
-      for (let i = 0; i < nodes.length; i += 1) {
+      for (let b = 0; b < bucket.length; b += 1) {
+        const i = bucket[b];
         const node = nodes[i];
-        if (node.cluster !== cluster.key) continue;
         const matched = matches[i] === 1;
         const highlighted =
           node.id === hoverId ||
@@ -309,6 +341,25 @@ export function drawMap(ctx: CanvasRenderingContext2D, state: RenderState): void
     ctx.restore();
   }
 
+  // Poster wall — when zoomed in, matched titles become their own artwork.
+  if (scale >= 0.5) {
+    const tileW = 30;
+    const tileH = 45;
+    let budget = 320;
+    for (let i = 0; i < nodes.length && budget > 0; i += 1) {
+      if (matches[i] !== 1) continue;
+      const node = nodes[i];
+      if (node.id === hoverId || node.id === focus?.id || linkIds.has(node.id)) continue;
+      const sx = toScreenX(node.x);
+      const sy = toScreenY(node.y);
+      if (sx < -20 || sy < -20 || sx > width + 20 || sy > height + 20) continue;
+      const sprite = posterSprite(node.posterPath, 'tile');
+      if (!sprite) continue;
+      ctx.drawImage(sprite, sx - tileW / 2, sy - tileH / 2, tileW, tileH);
+      budget -= 1;
+    }
+  }
+
   // Selection pulse + title card
   if (focus) {
     const sx = toScreenX(focus.x);
@@ -325,6 +376,23 @@ export function drawMap(ctx: CanvasRenderingContext2D, state: RenderState): void
     ctx.beginPath();
     ctx.arc(sx, sy, radius * 2, 0, TAU);
     ctx.stroke();
+
+    const posterCard = posterSprite(focus.posterPath, 'card');
+    if (posterCard) {
+      const cardW = 76;
+      const cardH = 114;
+      const cardX = Math.min(Math.max(sx - cardW / 2, 10), width - cardW - 10);
+      const cardY = Math.max(sy - cardH - 34, 10);
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+      ctx.shadowBlur = 20;
+      ctx.drawImage(posterCard, cardX, cardY, cardW, cardH);
+      ctx.restore();
+      ctx.strokeStyle = rgba(color, 0.6);
+      ctx.lineWidth = 1;
+      roundRectPath(ctx, cardX, cardY, cardW, cardH, 8);
+      ctx.stroke();
+    }
 
     const label = focus.title;
     ctx.font = '600 12px "Inter", system-ui, sans-serif';
@@ -348,8 +416,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, state: RenderState): void
 
   // Cluster labels (drawn with simple collision avoidance at low zoom)
   if (state.showLabels) {
-    const counts = new Map<string, number>();
-    for (const node of nodes) counts.set(node.cluster, (counts.get(node.cluster) ?? 0) + 1);
+    const counts = clusterIndex.counts;
 
     const orderedClusters = [...CLUSTERS].sort((a, b) => {
       if (a.key === focusCluster) return -1;

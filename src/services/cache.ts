@@ -72,6 +72,30 @@ export function cached<T>(key: string, ttlMs: number, loader: () => Promise<T>):
   return promise;
 }
 
+/**
+ * Memory-only variant for bulk crawl pages. A full catalogue sweep produces
+ * hundreds of entries that would blow the ~5 MB localStorage quota and evict
+ * everything else; the finished catalogue has its own IndexedDB snapshot.
+ */
+export function cachedVolatile<T>(key: string, loader: () => Promise<T>): Promise<T> {
+  const hit = memory.get(key);
+  if (hit && Date.now() - hit.at < hit.ttl) return Promise.resolve(hit.value as T);
+
+  const pending = inflight.get(key);
+  if (pending) return pending as Promise<T>;
+
+  const promise = loader()
+    .then((value) => {
+      memory.set(key, { at: Date.now(), ttl: TTL.long, value });
+      return value;
+    })
+    .finally(() => {
+      inflight.delete(key);
+    });
+  inflight.set(key, promise);
+  return promise;
+}
+
 export function clearCache(): void {
   memory.clear();
   inflight.clear();

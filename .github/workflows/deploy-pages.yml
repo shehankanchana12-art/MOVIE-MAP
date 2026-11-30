@@ -30,10 +30,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # The TMDB key lives in repository secrets (Settings → Secrets and
+      # variables → Actions → VITE_TMDB_API_KEY) and is injected at build time.
       - name: Build
         run: npm run build
         env:
           GITHUB_PAGES: 'true'
+          VITE_TMDB_API_KEY: ${{ secrets.VITE_TMDB_API_KEY }}
 
       # Requires Pages to be enabled once: Settings → Pages → Source → GitHub Actions.
       # The automatic GITHUB_TOKEN cannot create the Pages site itself.

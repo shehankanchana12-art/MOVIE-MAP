@@ -35,10 +35,31 @@
 
 /* ---------------- tooltip ---------------- */
 
+.map-tooltip__top {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.map-tooltip__poster {
+  width: 48px;
+  height: 72px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 6px;
+  background: #0e1420;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.map-tooltip__text {
+  flex: 1;
+  min-width: 0;
+}
+
 .map-tooltip {
   position: absolute;
   z-index: 20;
-  width: 250px;
+  width: 252px;
   padding: 11px 12px 10px;
   border-radius: 11px;
   border: 1px solid rgba(255, 255, 255, 0.16);
