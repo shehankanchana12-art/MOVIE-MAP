@@ -58,16 +58,28 @@ export function nodeFromRemote(title: RemoteTitle, universeId?: string): TitleNo
 
 interface BuildOptions {
   onProgress?: (fraction: number, count: number) => void;
+  /** Whatever is already cached, handed over before the crawl resumes. */
+  onSeed?: (nodes: TitleNode[], label: string) => void;
+  /** A live slice of the catalogue, so the map draws while pages arrive. */
+  onPartial?: (nodes: TitleNode[], fraction: number, count: number) => void;
   /** Ignore any saved snapshot and crawl TMDB again. */
   force?: boolean;
 }
 
 const SNAPSHOT_TTL = 1000 * 60 * 60 * 24;
+/** How often the growing catalogue is painted onto the map. */
+const FLUSH_MS = 900;
+/** How often a half-finished crawl is written to IndexedDB. */
+const CHECKPOINT_MS = 12000;
+const CHECKPOINT_MIN_NEW = 800;
 
 interface Sweep {
+  id: string;
   mediaType: 'movie' | 'tv';
   params: Record<string, string | number>;
   pages: number;
+  /** Lower tiers crawl first, so the famous canon streams in immediately. */
+  tier: number;
 }
 
 /**
@@ -84,35 +96,34 @@ interface Sweep {
 function buildSweeps(): Sweep[] {
   const currentYear = new Date().getFullYear();
   const sweeps: Sweep[] = [];
+  const add = (mediaType: Sweep['mediaType'], params: Sweep['params'], pages: number, tier: number) => {
+    sweeps.push({ id: `${mediaType}:${JSON.stringify(params)}`, mediaType, params, pages, tier });
+  };
+
+  // Tier 0-1: the widely known canon, first for films and series alike so the
+  // map is recognisable seconds after the first pages land.
   for (const mediaType of ['movie', 'tv'] as const) {
-    sweeps.push({
-      mediaType,
-      params: { sort_by: 'vote_count.desc', 'vote_count.gte': 200 },
-      pages: 60,
-    });
-    sweeps.push({
-      mediaType,
-      params: { sort_by: 'popularity.desc', 'vote_count.gte': 20 },
-      pages: 50,
-    });
+    add(mediaType, { sort_by: 'vote_count.desc', 'vote_count.gte': 200 }, 60, 0);
+  }
+  for (const mediaType of ['movie', 'tv'] as const) {
+    add(mediaType, { sort_by: 'popularity.desc', 'vote_count.gte': 20 }, 50, 1);
+  }
+
+  // Tier 2-3: per-genre breadth, then every year since 1940, so each continent
+  // fills out and older / niche titles still make it onto the map.
+  for (const mediaType of ['movie', 'tv'] as const) {
     for (const genre of GENRES) {
       const genreId = mediaType === 'movie' ? genre.movieIds[0] : genre.tvIds[0];
       if (!genreId) continue;
-      sweeps.push({
-        mediaType,
-        params: { with_genres: genreId, sort_by: 'vote_count.desc', 'vote_count.gte': 50 },
-        pages: 8,
-      });
+      add(mediaType, { with_genres: genreId, sort_by: 'vote_count.desc', 'vote_count.gte': 50 }, 8, 2);
     }
+  }
+  for (const mediaType of ['movie', 'tv'] as const) {
     const yearKey = mediaType === 'movie' ? 'primary_release_year' : 'first_air_date_year';
     // Movies are far denser than series, so they get the deeper yearly sweep.
     const yearPages = mediaType === 'movie' ? 20 : 14;
     for (let year = 1940; year <= currentYear; year += 1) {
-      sweeps.push({
-        mediaType,
-        params: { [yearKey]: year, sort_by: 'vote_count.desc', 'vote_count.gte': 20 },
-        pages: yearPages,
-      });
+      add(mediaType, { [yearKey]: year, sort_by: 'vote_count.desc', 'vote_count.gte': 20 }, yearPages, 3);
     }
   }
   return sweeps;
@@ -182,33 +193,96 @@ async function tagUniverseMembers(apiKey: string, nodes: Map<string, TitleNode>)
 }
 
 /**
- * Builds the live map: a cached IndexedDB snapshot when one is fresh, otherwise
- * a full TMDB sweep with progress reporting. Failed pages are tolerated.
+ * Builds the live map from a cached snapshot when one is fresh, otherwise from
+ * a TMDB sweep that is painted onto the map page by page and checkpointed to
+ * IndexedDB, so a reload continues where the previous visit stopped.
+ * Failed pages are tolerated.
  */
 export async function buildRemoteDataset(apiKey: string, options: BuildOptions = {}): Promise<MapData> {
-  if (!options.force) {
-    const snapshot = await loadSnapshot();
-    if (snapshot && Date.now() - snapshot.savedAt < SNAPSHOT_TTL) {
-      options.onProgress?.(1, snapshot.nodes.length);
-      return { nodes: snapshot.nodes, source: 'tmdb', label: snapshot.label };
-    }
-  }
-
-  const tasks: Array<{ sweep: Sweep; page: number }> = [];
-  for (const sweep of buildSweeps()) {
-    for (let page = 1; page <= sweep.pages; page += 1) tasks.push({ sweep, page });
+  const cached = options.force ? null : await loadSnapshot();
+  const cachedIsComplete = Boolean(cached && !cached.partial);
+  if (cached && cachedIsComplete && Date.now() - cached.savedAt < SNAPSHOT_TTL) {
+    options.onProgress?.(1, cached.nodes.length);
+    return { nodes: cached.nodes, source: 'tmdb', label: cached.label };
   }
 
   const nodes = new Map<string, TitleNode>();
+  const doneSweepIds = new Set<string>();
+  if (cached) {
+    // Anything on the device is shown straight away; a half-finished crawl is
+    // resumed (its finished sweeps are skipped), a stale one is refreshed.
+    options.onSeed?.(cached.nodes, cached.label);
+    for (const node of cached.nodes) nodes.set(node.id, node);
+    if (cached.partial) {
+      for (const id of cached.doneSweepIds ?? []) doneSweepIds.add(id);
+    }
+  }
+
+  const sweeps = buildSweeps().sort((a, b) => a.tier - b.tier);
+  const tasks: Array<{ sweep: Sweep; page: number }> = [];
+  for (const sweep of sweeps) {
+    if (doneSweepIds.has(sweep.id)) continue;
+    for (let page = 1; page <= sweep.pages; page += 1) tasks.push({ sweep, page });
+  }
+
+  const remaining = new Map<string, number>();
+  for (const task of tasks) remaining.set(task.sweep.id, (remaining.get(task.sweep.id) ?? 0) + 1);
+
   let finished = 0;
   let failures = 0;
   const queue = tasks.slice();
   const total = Math.max(tasks.length, 1);
+  let lastFlushAt = 0;
+  let flushDone = false;
+  let lastCheckpointAt = Date.now();
+  let lastCheckpointCount = nodes.size;
+  let partial: TitleNode[] = [...nodes.values()];
+
+  /** Repaints the map with the titles indexed so far. */
+  const flush = (force: boolean) => {
+    const now = Date.now();
+    if (force) {
+      if (flushDone) return;
+      flushDone = true;
+    } else if (now - lastFlushAt < FLUSH_MS) {
+      return;
+    }
+    lastFlushAt = now;
+    partial = [...nodes.values()];
+    assignPositions(partial);
+    const fraction = Math.min(1, finished / total);
+    options.onPartial?.(partial, fraction, partial.length);
+  };
+
+  /** Keeps a half-finished crawl, so the next visit starts closer to done. */
+  const checkpoint = () => {
+    const now = Date.now();
+    if (now - lastCheckpointAt < CHECKPOINT_MS) return;
+    if (nodes.size - lastCheckpointCount < CHECKPOINT_MIN_NEW) return;
+    lastCheckpointAt = now;
+    lastCheckpointCount = nodes.size;
+    // Record finished sweeps first, then lay out the titles: a sweep saved as
+    // done is always backed by its titles (re-crawling one is merely slow).
+    const done = [...doneSweepIds];
+    partial = [...nodes.values()];
+    assignPositions(partial);
+    const label = `${nodes.size.toLocaleString()} titles · live TMDB`;
+    void saveSnapshot({
+      savedAt: now,
+      label,
+      nodes: partial,
+      partial: true,
+      doneSweepIds: done,
+    });
+  };
 
   const worker = async () => {
     for (;;) {
       const task = queue.shift();
-      if (!task) return;
+      if (!task) {
+        flush(true);
+        return;
+      }
       let progress: number | null = null;
       try {
         const { results, totalPages } = await discoverSweepPage(
@@ -228,15 +302,22 @@ export async function buildRemoteDataset(apiKey: string, options: BuildOptions =
         failures += 1;
       } finally {
         finished += 1;
+        remaining.set(task.sweep.id, (remaining.get(task.sweep.id) ?? 1) - 1);
         // Stop paging a sweep once TMDB reports fewer pages than requested.
         const availablePages = progress;
         if (availablePages !== null && availablePages < task.sweep.pages) {
           for (let i = queue.length - 1; i >= 0; i -= 1) {
             const entry = queue[i];
-            if (entry.sweep === task.sweep && entry.page > availablePages) queue.splice(i, 1);
+            if (entry.sweep === task.sweep && entry.page > availablePages) {
+              queue.splice(i, 1);
+              remaining.set(task.sweep.id, (remaining.get(task.sweep.id) ?? 1) - 1);
+            }
           }
         }
+        if ((remaining.get(task.sweep.id) ?? 0) <= 0) doneSweepIds.add(task.sweep.id);
         options.onProgress?.(Math.min(1, finished / total), nodes.size);
+        flush(false);
+        checkpoint();
       }
     }
   };
@@ -270,7 +351,7 @@ export async function buildRemoteDataset(apiKey: string, options: BuildOptions =
   const list = [...nodes.values()];
   assignPositions(list);
   const label = `${list.length.toLocaleString()} titles · live TMDB`;
-  void saveSnapshot({ savedAt: Date.now(), label, nodes: list });
+  await saveSnapshot({ savedAt: Date.now(), label, nodes: list });
 
   return { nodes: list, source: 'tmdb', label };
 }

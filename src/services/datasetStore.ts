@@ -11,12 +11,16 @@ import type { TitleNode } from '../types';
 const DB_NAME = 'cineverse';
 const DB_VERSION = 1;
 const STORE = 'catalog';
-const KEY = 'snapshot-v5';
+const KEY = 'snapshot-v6';
 
 export interface CatalogSnapshot {
   savedAt: number;
   label: string;
   nodes: TitleNode[];
+  /** A crawl that is still running; safe to show, and worth resuming. */
+  partial?: boolean;
+  /** Sweeps this crawl already finished, so a reload does not repeat them. */
+  doneSweepIds?: string[];
 }
 
 /** Never let a blocked or slow IndexedDB request stall the catalogue. */
@@ -86,8 +90,16 @@ export async function saveSnapshot(snapshot: CatalogSnapshot): Promise<void> {
   try {
     const tx = db.transaction(STORE, 'readwrite');
     tx.objectStore(STORE).put(snapshot, KEY);
-    tx.oncomplete = () => db.close();
-    tx.onerror = () => db.close();
+    await withTimeout(
+      new Promise<void>((resolve) => {
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      }),
+      undefined,
+      15000,
+    );
+    db.close();
   } catch {
     db.close();
   }

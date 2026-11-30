@@ -68,6 +68,8 @@ export default function App() {
   const [showScores, setShowScores] = useState(true);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [indexing, setIndexing] = useState({ active: false, progress: 0, count: 0 });
+  /** Bumped when the view should refit; streaming updates do not move the camera. */
+  const [fitToken, setFitToken] = useState(0);
   /** Bumped when the saved catalogue should be discarded and recrawled. */
   const [catalogVersion, setCatalogVersion] = useState(0);
   const [universeLoading, setUniverseLoading] = useState(false);
@@ -265,8 +267,22 @@ export default function App() {
 
     let cancelled = false;
     setIndexing({ active: true, progress: 0, count: 0 });
+    /** Paints whatever is cached the moment the page opens. */
+    const showCached = (nodes: TitleNode[], label: string) => {
+      if (cancelled || nodes.length === 0) return;
+      setCatalog({ nodes, source: 'tmdb', label });
+      setIndexing({ active: true, progress: 0, count: nodes.length });
+      setFitToken((token) => token + 1);
+    };
     buildRemoteDataset(key, {
       force: catalogVersion > 0,
+      onSeed: showCached,
+      onPartial: (nodes: TitleNode[], fraction: number, count: number) => {
+        if (cancelled) return;
+        // Streaming slices keep the camera still; the final set refits once.
+        setCatalog({ nodes, source: 'tmdb', label: `${count.toLocaleString()} titles · live TMDB` });
+        setIndexing({ active: true, progress: fraction, count });
+      },
       onProgress: (fraction: number, count: number) => {
         if (!cancelled) setIndexing({ active: true, progress: fraction, count });
       },
@@ -277,6 +293,7 @@ export default function App() {
         setIndexing({ active: false, progress: 1, count: data.nodes.length });
         setFocusId(null);
         setDetail(null);
+        setFitToken((token) => token + 1);
         pushToast(`Indexed ${data.nodes.length.toLocaleString()} titles from TMDB`);
       })
       .catch((error: unknown) => {
@@ -567,7 +584,7 @@ export default function App() {
 
   const hasTmdbKey = Boolean(settings.tmdbKey.trim());
   const hasOmdbKey = Boolean(settings.omdbKey.trim());
-  const datasetKey = `${catalog.source}:${catalog.label}`;
+  const datasetKey = `${catalog.source}:${fitToken}`;
 
   return (
     <div className={`app-shell${focusNode ? ' has-inspector' : ''}`}>
