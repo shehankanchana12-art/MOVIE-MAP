@@ -44,7 +44,9 @@ const INITIAL_FILTERS: Filters = {
 
 function matchesUniverse(node: TitleNode, universe: UniverseDef): boolean {
   if (universe.id.startsWith('studio:')) return node.studios.includes(universe.name);
-  return node.universeId === universe.id;
+  if (node.universeId === universe.id) return true;
+  // Movements are defined by original language rather than a company or collection.
+  return Boolean(universe.language) && node.language === universe.language;
 }
 
 export default function App() {
@@ -101,6 +103,16 @@ export default function App() {
   const selectedUniverseDefs = useMemo(
     () => allUniverses.filter((universe) => selectedUniverseIds.includes(universe.id)),
     [allUniverses, selectedUniverseIds],
+  );
+
+  /** Media-mode scope, so universe counts agree with what the map draws. */
+  const inMode = useCallback(
+    (node: TitleNode): boolean => {
+      if (mode === 'movies') return node.mediaType === 'movie';
+      if (mode === 'tv') return node.mediaType === 'tv';
+      return true;
+    },
+    [mode],
   );
 
   const isMatch = useCallback(
@@ -178,10 +190,12 @@ export default function App() {
   const universeCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const universe of allUniverses) {
-      counts[universe.id] = catalog.nodes.filter((node) => matchesUniverse(node, universe)).length;
+      counts[universe.id] = catalog.nodes.filter(
+        (node) => inMode(node) && matchesUniverse(node, universe),
+      ).length;
     }
     return counts;
-  }, [allUniverses, catalog.nodes]);
+  }, [allUniverses, catalog.nodes, inMode]);
 
   /* ---------------- catalogue mutations ---------------- */
 
@@ -330,7 +344,9 @@ export default function App() {
       );
       if (!universe || !selecting) return;
 
-      const members = nodesRef.current.filter((node) => matchesUniverse(node, universe));
+      const members = nodesRef.current.filter(
+        (node) => inMode(node) && matchesUniverse(node, universe),
+      );
       if (members.length > 0) {
         fitMembers(members);
         return;
@@ -364,6 +380,7 @@ export default function App() {
       settings.tmdbKey,
       addNodes,
       pushToast,
+      inMode,
     ],
   );
 
@@ -376,10 +393,12 @@ export default function App() {
       if (!selectedUniverseIds.includes(universe.id)) {
         setSelectedUniverseIds((prev) => [...prev, universe.id]);
       }
-      const members = nodesRef.current.filter((node) => matchesUniverse(node, universe));
+      const members = nodesRef.current.filter(
+        (node) => inMode(node) && matchesUniverse(node, universe),
+      );
       if (members.length > 0) fitMembers(members);
     },
-    [allUniverses, selectedUniverseIds, fitMembers],
+    [allUniverses, selectedUniverseIds, fitMembers, inMode],
   );
 
   const selectStudioFromSearch = useCallback(

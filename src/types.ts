@@ -104,6 +104,10 @@ export interface UniverseDef {
   kind: 'universe' | 'studio' | 'movement';
   companyId?: number;
   collectionId?: number;
+  /** Extra TMDB collections that belong to the same universe. */
+  collectionIds?: number[];
+  /** Original language that defines the movement, e.g. Sinhala cinema. */
+  language?: string;
 }
 
 export interface RemoteSearchResult {

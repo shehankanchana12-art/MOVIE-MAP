@@ -71,6 +71,8 @@ export const UNIVERSES: UniverseDef[] = [
     short: 'Middle-earth',
     color: '#9DBF7A',
     kind: 'universe',
+    // The Lord of the Rings and The Hobbit collections.
+    collectionIds: [119, 121938],
     description: 'Tolkien’s ages of Arda: hobbits, rings and ruin.',
   },
   {
@@ -79,6 +81,7 @@ export const UNIVERSES: UniverseDef[] = [
     short: 'Sinhala New Wave',
     color: '#F5B971',
     kind: 'movement',
+    language: 'si',
     description: 'Contemporary Sri Lankan cinema — quiet, political, precise.',
   },
 ];

@@ -1,5 +1,6 @@
 import { GENRES, genresFromTmdbIds, pickCluster } from '../data/genres';
 import { assignPositions } from '../data/layout';
+import { UNIVERSES } from '../data/universes';
 import type { MapData, RemoteSearchResult, Settings, TitleNode, UniverseDef } from '../types';
 import {
   collectionItems,
@@ -123,6 +124,47 @@ function nodeFromSweep(title: RemoteTitle): TitleNode {
 }
 
 /**
+ * The bulk sweep only carries genre and language, so universe membership is
+ * looked up separately from each universe's company / collections. Titles that
+ * the sweep already indexed are tagged in place; missing ones are added.
+ */
+async function tagUniverseMembers(apiKey: string, nodes: Map<string, TitleNode>): Promise<void> {
+  const tag = (title: RemoteTitle, universeId: string) => {
+    const key = `tmdb-${title.mediaType}-${title.tmdbId}`;
+    const existing = nodes.get(key);
+    if (existing) {
+      existing.universeId = universeId;
+      return;
+    }
+    if (title.votes < 5) return;
+    const node = nodeFromSweep(title);
+    node.universeId = universeId;
+    nodes.set(key, node);
+  };
+
+  await Promise.all(
+    UNIVERSES.map(async (universe) => {
+      const collections = [
+        ...(universe.collectionId ? [universe.collectionId] : []),
+        ...(universe.collectionIds ?? []),
+      ];
+      for (const collectionId of collections) {
+        const parts = await collectionItems(apiKey, collectionId).catch(() => []);
+        parts.forEach((part) => tag(part, universe.id));
+      }
+      if (!universe.companyId) return;
+      for (const mediaType of ['movie', 'tv'] as const) {
+        for (let page = 1; page <= 4; page += 1) {
+          const titles = await discoverByCompany(apiKey, mediaType, universe.companyId, page).catch(() => []);
+          if (titles.length === 0) break;
+          titles.forEach((title) => tag(title, universe.id));
+        }
+      }
+    }),
+  );
+}
+
+/**
  * Builds the live map: a cached IndexedDB snapshot when one is fresh, otherwise
  * a full TMDB sweep with progress reporting. Failed pages are tolerated.
  */
@@ -205,6 +247,8 @@ export async function buildRemoteDataset(apiKey: string, options: BuildOptions =
       );
     }
   }
+
+  await tagUniverseMembers(apiKey, nodes);
 
   const list = [...nodes.values()];
   assignPositions(list);
