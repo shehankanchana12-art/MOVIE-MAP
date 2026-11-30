@@ -19,6 +19,23 @@ export interface CatalogSnapshot {
   nodes: TitleNode[];
 }
 
+/** Never let a blocked or slow IndexedDB request stall the catalogue. */
+function withTimeout<T>(promise: Promise<T>, fallback: T, ms = 2500): Promise<T> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
+  });
+}
+
 function openDb(): Promise<IDBDatabase | null> {
   return new Promise((resolve) => {
     if (typeof indexedDB === 'undefined') {
@@ -41,9 +58,9 @@ function openDb(): Promise<IDBDatabase | null> {
 }
 
 export async function loadSnapshot(): Promise<CatalogSnapshot | null> {
-  const db = await openDb();
+  const db = await withTimeout(openDb(), null);
   if (!db) return null;
-  return new Promise((resolve) => {
+  return withTimeout(new Promise<CatalogSnapshot | null>((resolve) => {
     try {
       const tx = db.transaction(STORE, 'readonly');
       const request = tx.objectStore(STORE).get(KEY);
@@ -60,11 +77,11 @@ export async function loadSnapshot(): Promise<CatalogSnapshot | null> {
       db.close();
       resolve(null);
     }
-  });
+  }), null);
 }
 
 export async function saveSnapshot(snapshot: CatalogSnapshot): Promise<void> {
-  const db = await openDb();
+  const db = await withTimeout(openDb(), null, 8000);
   if (!db) return;
   try {
     const tx = db.transaction(STORE, 'readwrite');
@@ -77,7 +94,7 @@ export async function saveSnapshot(snapshot: CatalogSnapshot): Promise<void> {
 }
 
 export async function clearSnapshot(): Promise<void> {
-  const db = await openDb();
+  const db = await withTimeout(openDb(), null);
   if (!db) return;
   try {
     const tx = db.transaction(STORE, 'readwrite');
