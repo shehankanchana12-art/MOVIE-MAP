@@ -115,13 +115,13 @@ export default function SettingsModal({
               </button>
             </span>
             <span className="field__help">
-              This deployment ships with a shared TMDB key so the live catalogue loads immediately. Paste your
-              own key &mdash; from{' '}
+              This site ships with no key: nothing is baked into the page, so only a key you paste here is ever
+              used, and it is kept in this browser. Get one from{' '}
               <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noreferrer noopener">
                 TMDB account settings
-              </a>{' '}
-              &mdash; to use it instead. Used for search, discover, details, similar titles, companies and
-              collections.
+              </a>
+              . It is used for search, discover, details, similar titles, companies and collections. Without a
+              key the curated demo catalogue loads.
             </span>
           </label>
 
@@ -181,7 +181,7 @@ export default function SettingsModal({
               <span className="modal__status-label">Demo catalogue</span>
               <p className="modal__note">
                 Works immediately without keys. Curated real titles are paired with a clearly-labelled sample layer
-                so the map can show thousands of nodes. Add a TMDB key to swap in live metadata.
+                so the map can show thousands of nodes. Add your own TMDB key to swap in live metadata.
               </p>
             </div>
             <button

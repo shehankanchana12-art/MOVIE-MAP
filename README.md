@@ -13,17 +13,13 @@ popularity, plus every genre and every year since 1940 (thousands of films and
 series with poster artwork). The finished catalogue is cached on the device for
 a day, and any other title is one live TMDB search away.
 
-`VITE_TMDB_API_KEY` supplies the deployment's TMDB v3 key at build time. On
-GitHub it is read from the repository secret of the same name (Settings →
-Secrets and variables → Actions); locally you can put it in an untracked
-`.env`:
+The site ships no API key: a key baked into the bundle is readable by anyone
+who opens the page, so none is injected at build time. Visitors paste their own
+TMDB v3 key in Settings, where it is stored in their browser only. Without a
+key the app runs its curated demo catalogue.
 
-```
-VITE_TMDB_API_KEY=your_key_here
-```
-
-Without a key the app runs its curated demo catalogue, and visitors can still
-paste their own key in Settings (stored in their browser only).
+For local development against live TMDB, paste a key in Settings as well; the
+app reads no build-time key at all, in development or in the deployed build.
 
 ## Development
 

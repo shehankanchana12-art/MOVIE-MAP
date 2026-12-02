@@ -1,53 +1,34 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BUILT_IN_TMDB_KEY } from '../config';
 import type { Settings } from '../types';
 
 const STORAGE_KEY = 'cineverse.settings.v1';
-/** Set only when a visitor explicitly removes keys; otherwise the build key applies. */
-const OPTOUT_KEY = 'cineverse.built-in-key-off.v1';
-
-/** The deployment key is the default, so the live catalogue works out of the box. */
-const DEFAULTS: Settings = { tmdbKey: BUILT_IN_TMDB_KEY, omdbKey: '' };
 
 interface StoredSettings {
   tmdbKey?: unknown;
   omdbKey?: unknown;
 }
 
-function readFlag(key: string): boolean {
-  try {
-    return window.localStorage.getItem(key) === '1';
-  } catch {
-    return false;
-  }
-}
+const EMPTY: Settings = { tmdbKey: '', omdbKey: '' };
 
-function writeFlag(key: string, value: boolean): void {
-  try {
-    if (value) window.localStorage.setItem(key, '1');
-    else window.localStorage.removeItem(key);
-  } catch {
-    /* storage unavailable */
-  }
-}
-
+/**
+ * No key is shipped with the site: the build carries no credential, so the only
+ * TMDB key the app ever uses is one the visitor pasted, kept in their browser.
+ */
 function read(): Settings {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as StoredSettings) : {};
-    const custom = typeof parsed.tmdbKey === 'string' ? parsed.tmdbKey.trim() : '';
-    const optedOut = readFlag(OPTOUT_KEY);
     return {
-      tmdbKey: custom || (optedOut ? '' : BUILT_IN_TMDB_KEY),
+      tmdbKey: typeof parsed.tmdbKey === 'string' ? parsed.tmdbKey.trim() : '',
       omdbKey: typeof parsed.omdbKey === 'string' ? parsed.omdbKey : '',
     };
   } catch {
-    return DEFAULTS;
+    return EMPTY;
   }
 }
 
 export function useSettings() {
-  const [settings, setSettings] = useState<Settings>(() => read());
+  const [settings, setSettings] = useState<Settings>(read);
 
   useEffect(() => {
     try {
@@ -61,15 +42,17 @@ export function useSettings() {
   }, [settings]);
 
   const save = useCallback((next: Settings) => {
-    const tmdbKey = next.tmdbKey.trim();
-    // Saving an empty key is the visitor's choice to stay on the demo catalogue.
-    writeFlag(OPTOUT_KEY, tmdbKey === '');
-    setSettings({ tmdbKey, omdbKey: next.omdbKey.trim() });
+    // An empty key is the visitor's choice to stay on the demo catalogue.
+    setSettings({ tmdbKey: next.tmdbKey.trim(), omdbKey: next.omdbKey.trim() });
   }, []);
 
   const clearKeys = useCallback(() => {
-    writeFlag(OPTOUT_KEY, true);
-    setSettings({ tmdbKey: '', omdbKey: '' });
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      /* ignore */
+    }
+    setSettings(EMPTY);
   }, []);
 
   return { settings, save, clearKeys };

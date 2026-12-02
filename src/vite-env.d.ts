@@ -1,8 +1,7 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
-  /** TMDB v3 key baked into the build by the deployment environment. */
-  readonly VITE_TMDB_API_KEY?: string;
+  readonly MODE: string;
 }
 
 interface ImportMeta {
