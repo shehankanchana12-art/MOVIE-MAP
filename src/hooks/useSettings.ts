@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Settings } from '../types';
 
-const STORAGE_KEY = 'cineverse.settings.v1';
+/** v2 ignores settings saved by builds that shipped a shared key. */
+const STORAGE_KEY = 'cineverse.settings.v2';
 
 interface StoredSettings {
   tmdbKey?: unknown;
