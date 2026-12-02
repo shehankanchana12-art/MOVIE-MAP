@@ -3,6 +3,16 @@ import type { Settings } from '../types';
 
 /** v2 ignores settings saved by builds that shipped a shared key. */
 const STORAGE_KEY = 'cineverse.settings.v2';
+/** Anything an earlier build left behind, including the shared key itself. */
+const LEGACY_STORAGE_KEYS = ['cineverse.settings.v1', 'cineverse.built-in-key-off.v1'];
+
+function purgeLegacy(): void {
+  try {
+    for (const key of LEGACY_STORAGE_KEYS) window.localStorage.removeItem(key);
+  } catch {
+    /* storage unavailable */
+  }
+}
 
 interface StoredSettings {
   tmdbKey?: unknown;
@@ -16,6 +26,7 @@ const EMPTY: Settings = { tmdbKey: '', omdbKey: '' };
  * TMDB key the app ever uses is one the visitor pasted, kept in their browser.
  */
 function read(): Settings {
+  purgeLegacy();
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as StoredSettings) : {};
